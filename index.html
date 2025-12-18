@@ -1,0 +1,418 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>TALKIE-CM | ESTRATEGIA PURA</title>
+    
+    <!-- PWA -->
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#10b981">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/944/944459.png">
+
+    <!-- Librerías -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    
+    <!-- React y Babel (Para procesar JSX directamente en el navegador sin errores de build) -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
+    
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #000; margin: 0; overflow: hidden; touch-action: manipulation; }
+        .scroll-hide::-webkit-scrollbar { display: none; }
+        
+        /* Animación Radar Premium */
+        .radar-sweep { 
+            position: absolute; width: 200%; height: 200%; top: -50%; left: -50%; 
+            animation: sweep 4s linear infinite; transform-origin: center center; pointer-events: none; 
+            background: conic-gradient(from 0deg, transparent, currentColor 0.2, transparent 0.3);
+        }
+        @keyframes sweep { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        
+        /* Ondas PTT */
+        .radio-wave { position: absolute; border-radius: 50%; border: 2px solid currentColor; opacity: 0; pointer-events: none; }
+        .transmitting .radio-wave-1 { animation: ripple 2s infinite cubic-bezier(0, 0, 0.2, 1); }
+        .transmitting .radio-wave-2 { animation: ripple 2s infinite cubic-bezier(0, 0, 0.2, 1) 0.6s; }
+        .transmitting .radio-wave-3 { animation: ripple 2s infinite cubic-bezier(0, 0, 0.2, 1) 1.2s; }
+        @keyframes ripple { 0% { transform: scale(0.6); opacity: 1; } 100% { transform: scale(1.8); opacity: 0; } }
+
+        /* Pantalla de Carga */
+        #boot-screen {
+            position: fixed; inset: 0; background: #000; z-index: 9999;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+        }
+        .boot-loader {
+            width: 80px; height: 80px; border: 4px solid rgba(255,255,255,0.1);
+            border-top-color: #10b981; border-radius: 50%; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://esm.sh/react@^19.2.3",
+    "react-dom/": "https://esm.sh/react-dom@^19.2.3/",
+    "react/": "https://esm.sh/react@^19.2.3/"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="boot-screen">
+        <div class="boot-loader"></div>
+        <p style="color: #10b981; font-weight: 900; letter-spacing: 4px; margin-top: 2rem; font-size: 10px; text-transform: uppercase;">Iniciando Sistema Premium...</p>
+    </div>
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        const BROKER_URL = 'wss://broker.hivemq.com:8000/mqtt';
+        const AppState = { IDLE: 'IDLE', CONNECTING: 'CONNECTING', CONNECTED: 'CONNECTED', TRANSMITTING: 'TRANSMITTING', RECEIVING: 'RECEIVING' };
+
+        const THEMES = {
+          'Héroes': [
+            { id: 'ironman', name: 'Iron Man', primary: '#b91c1c', background: '#450a0a', surface: '#7f1d1d', text: '#fbbf24', accent: '#facc15', isDark: true },
+            { id: 'spiderman', name: 'Spiderman', primary: '#ef4444', background: '#eff6ff', surface: '#ffffff', text: '#1e3a8a', accent: '#3b82f6', isDark: false },
+            { id: 'hulk', name: 'Hulk', primary: '#166534', background: '#2e1065', surface: '#4c1d95', text: '#bef264', accent: '#a3e635', isDark: true },
+            { id: 'panther', name: 'Black Panther', primary: '#111827', background: '#020617', surface: '#1e1b4b', text: '#a78bfa', accent: '#8b5cf6', isDark: true }
+          ],
+          'Villanos': [
+            { id: 'thanos', name: 'Thanos', primary: '#7e22ce', background: '#1e1b4b', surface: '#4c1d95', text: '#facc15', accent: '#eab308', isDark: true },
+            { id: 'joker', name: 'The Joker', primary: '#9333ea', background: '#ffffff', surface: '#f3f4f6', text: '#16a34a', accent: '#9333ea', isDark: false }
+          ],
+          'Tácticos': [
+            { id: 'cyber-green', name: 'Matrix', primary: '#00ff41', background: '#000000', surface: '#050505', text: '#00ff41', accent: '#ff0000', isDark: true },
+            { id: 'tactical-olive', name: 'Oliva', primary: '#65a30d', background: '#1a2e05', surface: '#365314', text: '#f7fee7', accent: '#a3e635', isDark: true }
+          ]
+        };
+
+        const AudioVisualizer = ({ analyser, active, color }) => {
+            const canvasRef = useRef(null);
+            useEffect(() => {
+                if (!canvasRef.current || !analyser || !active) return;
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                const bufferLength = analyser.frequencyBinCount;
+                const dataArray = new Uint8Array(bufferLength);
+                let anim;
+                const draw = () => {
+                    anim = requestAnimationFrame(draw);
+                    analyser.getByteFrequencyData(dataArray);
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const barWidth = (canvas.width / bufferLength) * 2;
+                    let x = 0;
+                    for (let i = 0; i < bufferLength; i++) {
+                        const barHeight = (dataArray[i] / 255) * canvas.height;
+                        ctx.fillStyle = color;
+                        ctx.fillRect(x, (canvas.height - barHeight) / 2, barWidth, barHeight);
+                        x += barWidth + 2;
+                    }
+                };
+                draw();
+                return () => cancelAnimationFrame(anim);
+            }, [analyser, active, color]);
+            return <canvas ref={canvasRef} className="w-full h-full" />;
+        };
+
+        const App = () => {
+            const [status, setStatus] = useState(AppState.IDLE);
+            const [room, setRoom] = useState('');
+            const [user, setUser] = useState(`OPERADOR-${Math.floor(Math.random() * 999)}`);
+            const [theme, setTheme] = useState(THEMES['Tácticos'][0]);
+            const [logs, setLogs] = useState([]);
+            const [presence, setPresence] = useState({});
+            const [coords, setCoords] = useState(null);
+            const [showSettings, setShowSettings] = useState(false);
+            const [inputText, setInputText] = useState('');
+
+            const clientRef = useRef(null);
+            const mediaRef = useRef(null);
+            const audioCtx = useRef(null);
+            const analyser = useRef(null);
+            const audioQueue = useRef([]);
+            const isPlaying = useRef(false);
+            const myId = useRef(Math.random().toString(36).substr(2, 9));
+
+            useEffect(() => {
+                audioCtx.current = new (window.AudioContext || window.webkitAudioContext)();
+                analyser.current = audioCtx.current.createAnalyser();
+                
+                if ("geolocation" in navigator) {
+                    navigator.geolocation.watchPosition(
+                        (p) => setCoords({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                        null, { enableHighAccuracy: true }
+                    );
+                }
+
+                setTimeout(() => {
+                    document.getElementById('boot-screen').style.display = 'none';
+                }, 2000);
+
+                return () => clientRef.current?.end();
+            }, []);
+
+            const addLog = (msg, type = 'info', sender = '') => {
+                setLogs(prev => [...prev.slice(-20), { msg, type, sender }]);
+            };
+
+            const connect = () => {
+                if (!room.trim()) return;
+                setStatus(AppState.CONNECTING);
+                const client = mqtt.connect(BROKER_URL);
+                clientRef.current = client;
+
+                client.on('connect', () => {
+                    const topic = `talkie-cm/v3/${room.toUpperCase()}`;
+                    client.subscribe(topic);
+                    client.subscribe(`${topic}/text`);
+                    client.subscribe(`${topic}/presence`);
+                    setStatus(AppState.CONNECTED);
+                    addLog(`Radio sintonizada en ${room.toUpperCase()}`);
+
+                    setInterval(() => {
+                        if (client.connected) {
+                            client.publish(`${topic}/presence`, JSON.stringify({
+                                id: myId.current, name: user, coords
+                            }));
+                        }
+                    }, 5000);
+                });
+
+                client.on('message', (topic, msg) => {
+                    const data = JSON.parse(msg.toString());
+                    if (data.id === myId.current) return;
+
+                    if (topic.endsWith('/text')) {
+                        addLog(data.text, 'text', data.name);
+                        const ut = new SpeechSynthesisUtterance(`${data.name} informa: ${data.text}`);
+                        ut.lang = 'es-ES';
+                        window.speechSynthesis.speak(ut);
+                    } else if (topic.endsWith('/presence')) {
+                        setPresence(prev => ({ ...prev, [data.id]: { ...data, last: Date.now() } }));
+                    } else {
+                        audioQueue.current.push(data.audio);
+                        if (!isPlaying.current) playNext();
+                    }
+                });
+            };
+
+            const playNext = async () => {
+                if (audioQueue.current.length === 0) { isPlaying.current = false; setStatus(AppState.CONNECTED); return; }
+                isPlaying.current = true;
+                setStatus(AppState.RECEIVING);
+                const b64 = audioQueue.current.shift();
+                try {
+                    const res = await fetch(`data:audio/webm;base64,${b64}`);
+                    const buf = await (await res.blob()).arrayBuffer();
+                    const decoded = await audioCtx.current.decodeAudioData(buf);
+                    const source = audioCtx.current.createBufferSource();
+                    source.buffer = decoded;
+                    source.connect(audioCtx.current.destination);
+                    source.onended = playNext;
+                    source.start();
+                } catch (e) { playNext(); }
+            };
+
+            const startTalking = async () => {
+                if (status !== AppState.CONNECTED) return;
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const source = audioCtx.current.createMediaStreamSource(stream);
+                    source.connect(analyser.current);
+                    const recorder = new MediaRecorder(stream);
+                    mediaRef.current = recorder;
+                    recorder.ondataavailable = (e) => {
+                        const reader = new FileReader();
+                        reader.readAsDataURL(e.data);
+                        reader.onloadend = () => {
+                            const b64 = reader.result.split(',')[1];
+                            clientRef.current.publish(`talkie-cm/v3/${room.toUpperCase()}`, JSON.stringify({
+                                id: myId.current, name: user, audio: b64
+                            }));
+                        };
+                    };
+                    recorder.start(400);
+                    setStatus(AppState.TRANSMITTING);
+                } catch (e) { alert("Error Mic"); }
+            };
+
+            const stopTalking = () => {
+                if (mediaRef.current) {
+                    mediaRef.current.stop();
+                    mediaRef.current.stream.getTracks().forEach(t => t.stop());
+                }
+                setStatus(AppState.CONNECTED);
+            };
+
+            const sendText = (e) => {
+                e.preventDefault();
+                if (!inputText.trim()) return;
+                clientRef.current.publish(`talkie-cm/v3/${room.toUpperCase()}/text`, JSON.stringify({
+                    id: myId.current, name: user, text: inputText
+                }));
+                addLog(inputText, 'text', 'Tú');
+                setInputText('');
+            };
+
+            return (
+                <div className="h-screen w-screen flex flex-col transition-all duration-700" style={{ backgroundColor: theme.background, color: theme.text }}>
+                    
+                    {/* Header Premium */}
+                    <div className="p-4 flex justify-between items-center shadow-2xl z-50 border-b border-white/5" style={{ backgroundColor: theme.primary, color: '#fff' }}>
+                        <div className="flex items-center gap-4">
+                            <div className="bg-white/20 p-2.5 rounded-2xl">
+                                <i className="fa-solid fa-satellite-dish animate-pulse text-xl"></i>
+                            </div>
+                            <div>
+                                <h1 className="font-black text-sm uppercase tracking-tighter">TALKIE-CM</h1>
+                                <p className="text-[9px] font-bold opacity-60 uppercase tracking-[0.2em]">{status === AppState.IDLE ? 'Radio Standby' : `Red: ${room}`}</p>
+                            </div>
+                        </div>
+                        <button onClick={() => setShowSettings(!showSettings)} className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center">
+                            <i className={`fa-solid ${showSettings ? 'fa-xmark' : 'fa-sliders'}`}></i>
+                        </button>
+                    </div>
+
+                    <div className="flex-1 relative overflow-hidden flex flex-col p-4 space-y-4">
+                        
+                        {/* Drawer Settings */}
+                        <div className={`absolute inset-0 z-40 p-6 flex flex-col space-y-8 transition-all duration-500 backdrop-blur-3xl ${showSettings ? 'translate-x-0' : 'translate-x-full'}`} style={{ backgroundColor: theme.isDark ? 'rgba(0,0,0,0.95)' : 'rgba(255,255,255,0.95)' }}>
+                            <h2 className="text-2xl font-black uppercase tracking-tighter" style={{ color: theme.primary }}>Protocolos</h2>
+                            
+                            <div className="space-y-6 overflow-y-auto pr-2 scroll-hide">
+                                <div>
+                                    <label className="text-[10px] font-black opacity-40 uppercase ml-2">Alias Operador</label>
+                                    <input type="text" value={user} onChange={e => setUser(e.target.value.toUpperCase())} className="w-full bg-white/5 p-4 rounded-2xl border border-white/10 mt-1 outline-none font-black text-sm" />
+                                </div>
+
+                                {Object.entries(THEMES).map(([cat, items]) => (
+                                    <div key={cat} className="space-y-3">
+                                        <h3 className="text-[10px] font-black opacity-30 uppercase tracking-[0.3em] ml-2">{cat}</h3>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            {items.map(t => (
+                                                <button key={t.id} onClick={() => setTheme(t)} className={`p-4 rounded-[2rem] border-2 transition-all flex flex-col items-center gap-2 ${theme.id === t.id ? 'border-white' : 'border-transparent'}`} style={{ backgroundColor: t.surface, color: t.text }}>
+                                                    <div className="w-8 h-8 rounded-full shadow-inner" style={{ backgroundColor: t.primary }}></div>
+                                                    <span className="text-[9px] font-black uppercase">{t.name}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                                
+                                <div className="p-6 rounded-[2rem] bg-white/5 border border-white/10 text-center mt-4 opacity-50">
+                                    <p className="text-[9px] font-black uppercase">Ing. Mc Wolf</p>
+                                    <div className="flex justify-center gap-6 mt-2">
+                                        <a href="https://facebook.com/share/1aJC2QMujs/" className="text-xl"><i className="fa-brands fa-facebook"></i></a>
+                                        <a href="https://instagram.com/mc_roony03" className="text-xl"><i className="fa-brands fa-instagram"></i></a>
+                                    </div>
+                                </div>
+                            </div>
+                            <button onClick={() => setShowSettings(false)} className="w-full py-5 rounded-3xl font-black uppercase text-xs shadow-2xl" style={{ backgroundColor: theme.primary, color: '#fff' }}>Aplicar Cambios</button>
+                        </div>
+
+                        {/* Logs Panel */}
+                        <div className="flex-1 rounded-[3rem] border p-6 flex flex-col overflow-hidden relative shadow-inner" style={{ backgroundColor: theme.surface, borderColor: `${theme.primary}20` }}>
+                            <div className="flex-1 overflow-y-auto space-y-4 pb-20 scroll-hide">
+                                {logs.length === 0 && (
+                                    <div className="h-full flex flex-col items-center justify-center opacity-10">
+                                        <i className="fa-solid fa-signal text-8xl mb-6"></i>
+                                        <p className="font-black uppercase tracking-[0.5em] text-xs">Waiting Signal</p>
+                                    </div>
+                                )}
+                                {logs.map((log, i) => (
+                                    <div key={i} className={`flex ${log.sender === 'Tú' ? 'justify-end' : 'justify-start'}`}>
+                                        <div className={`p-4 rounded-[2rem] max-w-[85%] text-xs shadow-lg ${log.type === 'text' ? 'bg-white/5 border border-white/5' : 'opacity-30'}`} style={{ borderBottomRightRadius: log.sender === 'Tú' ? '4px' : '2rem', borderBottomLeftRadius: log.sender === 'Tú' ? '2rem' : '4px' }}>
+                                            {log.sender && <p className="text-[8px] font-black uppercase mb-1" style={{ color: theme.primary }}>{log.sender}</p>}
+                                            {log.msg}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            
+                            {/* Waveform Visualization */}
+                            <div className="absolute bottom-6 left-6 right-6 h-12 flex items-center justify-center pointer-events-none opacity-50">
+                                <AudioVisualizer analyser={analyser.current} active={status === AppState.TRANSMITTING || status === AppState.RECEIVING} color={status === AppState.TRANSMITTING ? theme.accent : theme.primary} />
+                            </div>
+                        </div>
+
+                        {/* Radar Radar */}
+                        <div className="h-44 rounded-[3rem] border relative overflow-hidden flex items-center justify-center shadow-2xl" style={{ backgroundColor: theme.surface, borderColor: `${theme.primary}15`, color: theme.primary }}>
+                            <div className="radar-sweep"></div>
+                            <div className="relative w-28 h-28 rounded-full border border-white/10 flex items-center justify-center bg-black/5">
+                                <div className="w-3 h-3 rounded-full bg-blue-500 shadow-[0_0_15px_#3b82f6] z-20 border-2 border-white"></div>
+                                {Object.values(presence).map(u => {
+                                    if (!u.coords || !coords) return null;
+                                    // Mock relative position for visual effect
+                                    const d = Math.random() * 50;
+                                    const a = Math.random() * 360;
+                                    return (
+                                        <div key={u.id} className="absolute w-3 h-3 rounded-full bg-green-500 animate-pulse shadow-[0_0_10px_#22c55e]" style={{ transform: `rotate(${a}deg) translateY(-${d}px)` }}></div>
+                                    );
+                                })}
+                            </div>
+                            <div className="absolute top-4 right-8 flex items-center gap-2">
+                                <div className="w-1.5 h-1.5 rounded-full bg-green-500 animate-ping"></div>
+                                <span className="text-[8px] font-black uppercase opacity-40">Grid Activo</span>
+                            </div>
+                        </div>
+
+                        {/* Controls */}
+                        <div className="space-y-4">
+                            {status === AppState.IDLE ? (
+                                <div className="bg-white/5 p-6 rounded-[3rem] space-y-4 shadow-xl border border-white/5">
+                                    <input type="text" placeholder="CÓDIGO DE CANAL" value={room} onChange={e => setRoom(e.target.value.toUpperCase())} className="w-full p-5 rounded-2xl bg-black/20 border border-white/10 font-black text-center tracking-[0.3em] outline-none text-sm focus:border-white/30 transition-all" />
+                                    <button onClick={connect} className="w-full py-5 rounded-2xl font-black uppercase text-xs shadow-2xl" style={{ backgroundColor: theme.primary, color: '#fff' }}>Sintonizar Radio</button>
+                                </div>
+                            ) : (
+                                <div className="space-y-4">
+                                    <form onSubmit={sendText} className="flex gap-3">
+                                        <input type="text" value={inputText} onChange={e => setInputText(e.target.value)} placeholder="DICTAR MENSAJE..." className="flex-1 p-4 rounded-2xl bg-white/5 border border-white/10 text-xs font-black outline-none focus:bg-white/10 transition-all" />
+                                        <button type="submit" className="w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg" style={{ backgroundColor: theme.primary, color: '#fff' }}><i className="fa-solid fa-paper-plane"></i></button>
+                                    </form>
+                                    
+                                    <div className="flex justify-center pb-6">
+                                        <button 
+                                            onMouseDown={startTalking} onMouseUp={stopTalking} 
+                                            onTouchStart={startTalking} onTouchEnd={stopTalking}
+                                            className={`w-40 h-40 rounded-full border-[12px] flex flex-col items-center justify-center transition-all relative ${status === AppState.TRANSMITTING ? 'transmitting shadow-[0_0_50px_rgba(255,255,255,0.2)]' : 'shadow-2xl'}`}
+                                            style={{ backgroundColor: status === AppState.TRANSMITTING ? theme.accent : 'rgba(255,255,255,0.03)', borderColor: status === AppState.TRANSMITTING ? '#fff' : `${theme.primary}40`, color: status === AppState.TRANSMITTING ? '#000' : theme.primary }}
+                                        >
+                                            <div className="radio-wave radio-wave-1 inset-0"></div>
+                                            <div className="radio-wave radio-wave-2 inset-0"></div>
+                                            <div className="radio-wave radio-wave-3 inset-0"></div>
+                                            <i className={`fa-solid ${status === AppState.TRANSMITTING ? 'fa-microphone-lines' : 'fa-microphone'} text-5xl mb-2`}></i>
+                                            <span className="text-[10px] font-black uppercase tracking-widest">{status === AppState.TRANSMITTING ? 'Transmitiendo' : 'PTT'}</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+
+        // Register SW for PWA
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(e => console.error(e));
+            });
+        }
+    </script>
+</body>
+</html>
